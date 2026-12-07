@@ -5,6 +5,8 @@ import java.time.LocalDateTime;
 
 import com.biblioteca.api.model.enums.TipoNotificacao;
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 import jakarta.persistence.*;
 
 
@@ -21,6 +23,7 @@ public class Notificacao {
     @Enumerated(EnumType.STRING)
     private TipoNotificacao tipo;
 
+    @JsonFormat(pattern = "dd/MM/yyyy HH:mm:ss")
     private LocalDateTime dataEnvio = LocalDateTime.now();
     private Boolean lida = false;
 

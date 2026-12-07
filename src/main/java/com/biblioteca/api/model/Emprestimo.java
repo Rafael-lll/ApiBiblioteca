@@ -7,6 +7,8 @@ import java.time.temporal.ChronoUnit;
 import com.biblioteca.api.model.enums.StatusEmprestimo;
 import com.biblioteca.api.model.enums.TipoRetirada;
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 import jakarta.persistence.*;
 
 
@@ -19,8 +21,11 @@ public class Emprestimo {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @JsonFormat(pattern = "dd/MM/yyyy")
     private LocalDate dataLocacao;
+    @JsonFormat(pattern = "dd/MM/yyyy")
     private LocalDate dataPrevistaDevolucao;
+    @JsonFormat(pattern = "dd/MM/yyyy")
     private LocalDate dataDevolucaoReal;
 
     private BigDecimal valorLocacao = BigDecimal.ZERO;

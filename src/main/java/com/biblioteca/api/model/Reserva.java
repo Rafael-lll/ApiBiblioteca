@@ -4,6 +4,8 @@ import java.time.LocalDateTime;
 
 import com.biblioteca.api.model.enums.StatusReserva;
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 import jakarta.persistence.*;
 
 @Entity
@@ -12,7 +14,8 @@ public class Reserva {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-
+    
+    @JsonFormat(pattern = "dd/MM/yyyy HH:mm:ss")
     private LocalDateTime dataSolicitacao = LocalDateTime.now();
 
     @Enumerated(EnumType.STRING)
