@@ -2,14 +2,12 @@ package com.biblioteca.api.controllers;
 
 import java.util.List;
 import java.util.Map;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-
 import com.biblioteca.api.bll.ILivroService;
-import com.biblioteca.api.bll.IUsuarioService;
+import com.biblioteca.api.bll.ITokenService;
 import com.biblioteca.api.dto.ExemplarDTO;
 import com.biblioteca.api.model.Exemplar;
 import com.biblioteca.api.model.Livro;
@@ -24,17 +22,7 @@ public class LivroController {
     private ILivroService livroService;
 
     @Autowired
-    private IUsuarioService usuarioService;
-
-    private boolean isAdmin(Long usuarioId) {
-        if (usuarioId == null) return false;
-        try {
-            Usuario u = usuarioService.buscarPorId(usuarioId);
-            return u.getPerfil() == Perfil.ADMIN;
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-    }
+    private ITokenService tokenService;
 
     @GetMapping
     public List<Livro> listarTodos() {
@@ -63,9 +51,13 @@ public class LivroController {
 
     @PostMapping
     public ResponseEntity<?> cadastrar(
-            @RequestHeader(value = "X-Usuario-Id", required = false) Long usuarioId,
+            @RequestHeader(value = "X-Token", required = false) String token,
             @RequestBody Livro livro) {
-        if (!isAdmin(usuarioId)) {
+        Usuario logado = tokenService.validarToken(token);
+        if (logado == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("erro", "Token inválido ou ausente. Faça login."));
+        }
+        if (logado.getPerfil() != Perfil.ADMIN) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("erro", "Apenas ADMIN pode cadastrar livros."));
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(livroService.cadastrarLivro(livro));
@@ -73,15 +65,18 @@ public class LivroController {
 
     @PostMapping("/{id}/exemplares")
     public ResponseEntity<?> adicionarExemplar(
-            @RequestHeader(value = "X-Usuario-Id", required = false) Long usuarioId,
+            @RequestHeader(value = "X-Token", required = false) String token,
             @PathVariable Long id,
             @RequestBody(required = false) ExemplarDTO dto) {
-        if (!isAdmin(usuarioId)) {
+        Usuario logado = tokenService.validarToken(token);
+        if (logado == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("erro", "Token inválido ou ausente. Faça login."));
+        }
+        if (logado.getPerfil() != Perfil.ADMIN) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("erro", "Apenas ADMIN pode adicionar exemplares."));
         }
         String codigo = dto != null ? dto.getCodigoPatrimonio() : null;
-        Exemplar exemplar = livroService.adicionarExemplar(id, codigo);
-        return ResponseEntity.status(HttpStatus.CREATED).body(exemplar);
+        return ResponseEntity.status(HttpStatus.CREATED).body(livroService.adicionarExemplar(id, codigo));
     }
 
     @GetMapping("/{id}/exemplares")

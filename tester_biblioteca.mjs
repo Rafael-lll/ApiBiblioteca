@@ -1,6 +1,6 @@
 /**
- * Testador Automático — Api-Biblioteca (Spring Boot + JPA/Hibernate)
- * Cobre todos os Requisitos Funcionais (RF01 a RF13)
+ * Testador Automático — Api-Biblioteca (Spring Boot + JPA/Hibernate + X-Token)
+ * Cobre todos os Requisitos Funcionais (RF01 a RF13) + Autenticação por Token (401/403/Logout)
  *
  * Uso: node tester_biblioteca.mjs [porta]
  * Padrão: porta 8080
@@ -46,9 +46,10 @@ function req(method, url, body = null, extraHeaders = {}) {
 
 let currentGroup = "";
 const createdIds = {};
+const tokens = {};
 
-function authHeader(userId) {
-  return userId ? { "X-Usuario-Id": String(userId) } : {};
+function tokenHeader(token) {
+  return token ? { "X-Token": String(token) } : {};
 }
 
 async function resolveId(postRes, listEndpoint, uniqueField, uniqueValue, headers = {}) {
@@ -121,22 +122,21 @@ function expectAny(res, allowedStatuses) {
   };
 }
 
-// Sufixo único para evitar colisão caso rode mais de uma vez sem reiniciar o H2
 const SUFFIX = Date.now().toString().slice(-5);
 
 // ─── TESTES ───────────────────────────────────────────────────────────────────
 
 // ── CONECTIVIDADE ─────────────────────────────────────────────────────────────
-group("Conectividade");
+group("Conectividade (Rotas Públicas)");
 
-await test("Servidor Spring Boot respondendo na porta", async () => {
+await test("Servidor Spring Boot respondendo em GET /api/livros (sem token)", async () => {
   const r = await req("GET", "/api/livros");
   if (r.status === 0) return { passed: false, detail: "Servidor inacessível — " + r.raw };
-  return { passed: true, status: r.status, detail: `HTTP ${r.status}` };
+  return { passed: r.status === 200, status: r.status, detail: `HTTP ${r.status}` };
 });
 
-// ── RF01 & RF03: USUÁRIOS, AUTENTICAÇÃO E PERMISSÕES ──────────────────────────
-group("RF01 & RF03 — Cadastro, Autenticação e Permissões");
+// ── RF01 & RF03: CADASTRO, LOGIN COM TOKEN E SEGURANÇA ────────────────────────
+group("RF01 & RF03 — Cadastro, Login com X-Token e Permissões");
 
 await test("POST /api/auth/register cria usuário ADMIN (201/200)", async () => {
   const email = `admin.${SUFFIX}@biblioteca.com`;
@@ -149,7 +149,7 @@ await test("POST /api/auth/register cria usuário ADMIN (201/200)", async () => 
     perfil: "ADMIN",
   });
   if (r.status === 200 || r.status === 201) {
-    createdIds.admin = await resolveId(r, "/api/usuarios", "email", email);
+    createdIds.admin = await resolveId(r);
     createdIds.adminEmail = email;
   }
   const ok = (r.status === 200 || r.status === 201) && !!createdIds.admin;
@@ -171,7 +171,8 @@ await test("POST /api/auth/register cria usuário OPERADOR (201/200)", async () 
     perfil: "OPERADOR",
   });
   if (r.status === 200 || r.status === 201) {
-    createdIds.operador = await resolveId(r, "/api/usuarios", "email", email);
+    createdIds.operador = await resolveId(r);
+    createdIds.operadorEmail = email;
   }
   const ok = (r.status === 200 || r.status === 201) && !!createdIds.operador;
   return {
@@ -192,7 +193,7 @@ await test("POST /api/auth/register cria CLIENTE 1 (201/200)", async () => {
     perfil: "CLIENTE",
   });
   if (r.status === 200 || r.status === 201) {
-    createdIds.cliente1 = await resolveId(r, "/api/usuarios", "email", email);
+    createdIds.cliente1 = await resolveId(r);
     createdIds.cliente1Email = email;
   }
   const ok = (r.status === 200 || r.status === 201) && !!createdIds.cliente1;
@@ -214,7 +215,8 @@ await test("POST /api/auth/register cria CLIENTE 2 para fila de reserva (201/200
     perfil: "CLIENTE",
   });
   if (r.status === 200 || r.status === 201) {
-    createdIds.cliente2 = await resolveId(r, "/api/usuarios", "email", email);
+    createdIds.cliente2 = await resolveId(r);
+    createdIds.cliente2Email = email;
   }
   const ok = (r.status === 200 || r.status === 201) && !!createdIds.cliente2;
   return {
@@ -234,12 +236,60 @@ await test("POST /api/auth/register — e-mail duplicado retorna 400 ou 409", as
   return expectAny(r, [400, 409]);
 });
 
-await test("POST /api/auth/login — credenciais válidas retorna 200", async () => {
+await test("POST /api/auth/login (ADMIN) retorna 200 e gera token", async () => {
+  const r = await req("POST", "/api/auth/login", {
+    email: createdIds.adminEmail,
+    senha: "admin123",
+  });
+  tokens.admin = r.body?.token ?? null;
+  const ok = r.status === 200 && typeof tokens.admin === "string" && tokens.admin.length > 0;
+  return {
+    passed: ok,
+    status: r.status,
+    detail: ok ? `HTTP 200, token=${tokens.admin.slice(0, 8)}...` : `HTTP ${r.status} (campo 'token' ausente)`,
+  };
+});
+
+await test("POST /api/auth/login (OPERADOR) retorna 200 e gera token", async () => {
+  const r = await req("POST", "/api/auth/login", {
+    email: createdIds.operadorEmail,
+    senha: "oper123",
+  });
+  tokens.operador = r.body?.token ?? null;
+  const ok = r.status === 200 && typeof tokens.operador === "string" && tokens.operador.length > 0;
+  return {
+    passed: ok,
+    status: r.status,
+    detail: ok ? `HTTP 200, token=${tokens.operador.slice(0, 8)}...` : `HTTP ${r.status} (campo 'token' ausente)`,
+  };
+});
+
+await test("POST /api/auth/login (CLIENTE 1) retorna 200 e gera token", async () => {
   const r = await req("POST", "/api/auth/login", {
     email: createdIds.cliente1Email,
     senha: "123456",
   });
-  return expect(r, 200);
+  tokens.cliente1 = r.body?.token ?? null;
+  const ok = r.status === 200 && typeof tokens.cliente1 === "string" && tokens.cliente1.length > 0;
+  return {
+    passed: ok,
+    status: r.status,
+    detail: ok ? `HTTP 200, token=${tokens.cliente1.slice(0, 8)}...` : `HTTP ${r.status} (campo 'token' ausente)`,
+  };
+});
+
+await test("POST /api/auth/login (CLIENTE 2) retorna 200 e gera token", async () => {
+  const r = await req("POST", "/api/auth/login", {
+    email: createdIds.cliente2Email,
+    senha: "123456",
+  });
+  tokens.cliente2 = r.body?.token ?? null;
+  const ok = r.status === 200 && typeof tokens.cliente2 === "string" && tokens.cliente2.length > 0;
+  return {
+    passed: ok,
+    status: r.status,
+    detail: ok ? `HTTP 200, token=${tokens.cliente2.slice(0, 8)}...` : `HTTP ${r.status} (campo 'token' ausente)`,
+  };
 });
 
 await test("POST /api/auth/login — senha incorreta retorna 401", async () => {
@@ -250,8 +300,33 @@ await test("POST /api/auth/login — senha incorreta retorna 401", async () => {
   return expect(r, 401);
 });
 
-await test("RF03 — CLIENTE tentando cadastrar livro retorna 403", async () => {
-  if (!createdIds.cliente1) return { passed: false, detail: "ID de cliente1 indisponível" };
+await test("Segurança — GET /api/usuarios SEM X-Token retorna 401", async () => {
+  const r = await req("GET", "/api/usuarios");
+  return expect(r, 401);
+});
+
+await test("Segurança — GET /api/usuarios com X-Token inválido retorna 401", async () => {
+  const r = await req("GET", "/api/usuarios", null, tokenHeader("token-invalido-xyz"));
+  return expect(r, 401);
+});
+
+await test("Segurança — POST /api/livros SEM X-Token retorna 401", async () => {
+  const r = await req("POST", "/api/livros", {
+    titulo: "Livro Sem Token",
+    autor: "Autor Teste",
+    isbn: `ISBN-NOTOK-${SUFFIX}`,
+    categoria: "Teste",
+  });
+  return expect(r, 401);
+});
+
+await test("Segurança — GET /api/relatorios/mais-alugados SEM X-Token retorna 401", async () => {
+  const r = await req("GET", "/api/relatorios/mais-alugados");
+  return expect(r, 401);
+});
+
+await test("RF03 — CLIENTE com token válido tentando cadastrar livro retorna 403", async () => {
+  if (!tokens.cliente1) return { passed: false, detail: "Token de cliente1 indisponível" };
   const r = await req(
     "POST",
     "/api/livros",
@@ -261,7 +336,7 @@ await test("RF03 — CLIENTE tentando cadastrar livro retorna 403", async () => 
       isbn: `ISBN-BLK-${SUFFIX}`,
       categoria: "Teste",
     },
-    authHeader(createdIds.cliente1)
+    tokenHeader(tokens.cliente1)
   );
   return expect(r, 403);
 });
@@ -269,38 +344,44 @@ await test("RF03 — CLIENTE tentando cadastrar livro retorna 403", async () => 
 // ── RF02: GERENCIAMENTO DE PERFIL E HISTÓRICO ─────────────────────────────────
 group("RF02 — Gerenciamento de Perfil e Histórico");
 
-await test("GET /api/usuarios/:id retorna dados do usuário (200)", async () => {
-  if (!createdIds.cliente1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("GET", `/api/usuarios/${createdIds.cliente1}`);
+await test("GET /api/usuarios/:id com X-Token retorna dados do usuário (200)", async () => {
+  if (!createdIds.cliente1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req("GET", `/api/usuarios/${createdIds.cliente1}`, null, tokenHeader(tokens.cliente1));
   return expect(r, 200);
 });
 
-await test("PUT /api/usuarios/:id atualiza nome, telefone e endereço (200)", async () => {
-  if (!createdIds.cliente1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("PUT", `/api/usuarios/${createdIds.cliente1}`, {
-    nome: "João da Silva Atualizado",
-    telefone: "(11) 97777-0001",
-    endereco: "Rua Nova, 999 - Boituva/SP",
-  });
+await test("PUT /api/usuarios/:id com X-Token atualiza nome, telefone e endereço (200)", async () => {
+  if (!createdIds.cliente1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req(
+    "PUT",
+    `/api/usuarios/${createdIds.cliente1}`,
+    {
+      nome: "João da Silva Atualizado",
+      telefone: "(11) 97777-0001",
+      endereco: "Rua Nova, 999 - Boituva/SP",
+    },
+    tokenHeader(tokens.cliente1)
+  );
   return expect(r, 200);
 });
 
-await test("GET /api/usuarios/:id/historico retorna histórico (200)", async () => {
-  if (!createdIds.cliente1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("GET", `/api/usuarios/${createdIds.cliente1}/historico`);
+await test("GET /api/usuarios/:id/historico com X-Token retorna histórico (200)", async () => {
+  if (!createdIds.cliente1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req("GET", `/api/usuarios/${createdIds.cliente1}/historico`, null, tokenHeader(tokens.cliente1));
   return expect(r, 200);
 });
 
-await test("GET /api/usuarios/999999 — ID inexistente retorna 404", async () => {
-  const r = await req("GET", "/api/usuarios/999999");
+await test("GET /api/usuarios/999999 com X-Token — ID inexistente retorna 404", async () => {
+  if (!tokens.admin) return { passed: false, detail: "Token de admin indisponível" };
+  const r = await req("GET", "/api/usuarios/999999", null, tokenHeader(tokens.admin));
   return expect(r, 404);
 });
 
 // ── RF04 & RF05: CATÁLOGO DE LIVROS E CONTROLE DE EXEMPLARES ──────────────────
 group("RF04 & RF05 — Cadastro de Livros e Controle de Exemplares");
 
-await test("POST /api/livros (ADMIN) cadastra Livro 1 completo (201/200)", async () => {
-  if (!createdIds.admin) return { passed: false, detail: "ID de admin indisponível" };
+await test("POST /api/livros (ADMIN + X-Token) cadastra Livro 1 completo (201/200)", async () => {
+  if (!tokens.admin) return { passed: false, detail: "Token de admin indisponível" };
   const isbn = `978-013235088-${SUFFIX}`;
   const r = await req(
     "POST",
@@ -317,7 +398,7 @@ await test("POST /api/livros (ADMIN) cadastra Livro 1 completo (201/200)", async
       valorLocacao: 15.0,
       quantidadeDigital: 3,
     },
-    authHeader(createdIds.admin)
+    tokenHeader(tokens.admin)
   );
   if (r.status === 200 || r.status === 201) {
     createdIds.livro1 = await resolveId(r, "/api/livros", "isbn", isbn);
@@ -330,8 +411,8 @@ await test("POST /api/livros (ADMIN) cadastra Livro 1 completo (201/200)", async
   };
 });
 
-await test("POST /api/livros (ADMIN) cadastra Livro 2 para retirada presencial (201/200)", async () => {
-  if (!createdIds.admin) return { passed: false, detail: "ID de admin indisponível" };
+await test("POST /api/livros (ADMIN + X-Token) cadastra Livro 2 para retirada presencial (201/200)", async () => {
+  if (!tokens.admin) return { passed: false, detail: "Token de admin indisponível" };
   const isbn = `978-857522563-${SUFFIX}`;
   const r = await req(
     "POST",
@@ -348,7 +429,7 @@ await test("POST /api/livros (ADMIN) cadastra Livro 2 para retirada presencial (
       valorLocacao: 12.0,
       quantidadeDigital: 2,
     },
-    authHeader(createdIds.admin)
+    tokenHeader(tokens.admin)
   );
   if (r.status === 200 || r.status === 201) {
     createdIds.livro2 = await resolveId(r, "/api/livros", "isbn", isbn);
@@ -361,25 +442,25 @@ await test("POST /api/livros (ADMIN) cadastra Livro 2 para retirada presencial (
   };
 });
 
-await test("GET /api/livros retorna lista do catálogo (200)", async () => {
+await test("GET /api/livros retorna lista do catálogo (rota pública, 200)", async () => {
   const r = await req("GET", "/api/livros");
   return expect(r, 200);
 });
 
-await test("GET /api/livros/:id retorna livro cadastrado (200)", async () => {
+await test("GET /api/livros/:id retorna livro cadastrado (rota pública, 200)", async () => {
   if (!createdIds.livro1) return { passed: false, detail: "ID indisponível" };
   const r = await req("GET", `/api/livros/${createdIds.livro1}`);
   return expect(r, 200);
 });
 
-await test("RF05 — POST /api/livros/:id/exemplares cria exemplar físico individual do Livro 1 (201/200)", async () => {
-  if (!createdIds.livro1 || !createdIds.admin) return { passed: false, detail: "Dependências indisponíveis" };
+await test("RF05 — POST /api/livros/:id/exemplares (ADMIN + X-Token) cria exemplar do Livro 1 (201/200)", async () => {
+  if (!createdIds.livro1 || !tokens.admin) return { passed: false, detail: "Dependências indisponíveis" };
   const codigo = `TOMBO-L1-${SUFFIX}`;
   const r = await req(
     "POST",
     `/api/livros/${createdIds.livro1}/exemplares`,
     { codigoPatrimonio: codigo },
-    authHeader(createdIds.admin)
+    tokenHeader(tokens.admin)
   );
   if (r.status === 200 || r.status === 201) {
     createdIds.exemplar1 = await resolveId(
@@ -397,14 +478,14 @@ await test("RF05 — POST /api/livros/:id/exemplares cria exemplar físico indiv
   };
 });
 
-await test("RF05 — POST /api/livros/:id/exemplares cria exemplar físico do Livro 2 (201/200)", async () => {
-  if (!createdIds.livro2 || !createdIds.admin) return { passed: false, detail: "Dependências indisponíveis" };
+await test("RF05 — POST /api/livros/:id/exemplares (ADMIN + X-Token) cria exemplar do Livro 2 (201/200)", async () => {
+  if (!createdIds.livro2 || !tokens.admin) return { passed: false, detail: "Dependências indisponíveis" };
   const codigo = `TOMBO-L2-${SUFFIX}`;
   const r = await req(
     "POST",
     `/api/livros/${createdIds.livro2}/exemplares`,
     { codigoPatrimonio: codigo },
-    authHeader(createdIds.admin)
+    tokenHeader(tokens.admin)
   );
   if (r.status === 200 || r.status === 201) {
     createdIds.exemplar2 = await resolveId(
@@ -469,13 +550,20 @@ await test("GET /api/livros/buscar?titulo=LivroInexistenteXYZ retorna lista vazi
 // ── RF07: SOLICITAÇÃO DE LOCAÇÃO ──────────────────────────────────────────────
 group("RF07 & RF11 — Solicitação de Locação e Cálculo de Taxa");
 
-await test("POST /api/emprestimos — locação online (RETIRADA_ONLINE) do Livro 1 (201/200)", async () => {
-  if (!createdIds.cliente1 || !createdIds.livro1) return { passed: false, detail: "Dependências indisponíveis" };
-  const r = await req("POST", "/api/emprestimos", {
-    usuarioId: createdIds.cliente1,
-    livroId: createdIds.livro1,
-    tipoRetirada: "RETIRADA_ONLINE",
-  });
+await test("POST /api/emprestimos (CLIENTE 1 + X-Token) — locação online do Livro 1 (201/200)", async () => {
+  if (!createdIds.cliente1 || !createdIds.livro1 || !tokens.cliente1) {
+    return { passed: false, detail: "Dependências indisponíveis" };
+  }
+  const r = await req(
+    "POST",
+    "/api/emprestimos",
+    {
+      usuarioId: createdIds.cliente1,
+      livroId: createdIds.livro1,
+      tipoRetirada: "RETIRADA_ONLINE",
+    },
+    tokenHeader(tokens.cliente1)
+  );
   if (r.status === 200 || r.status === 201) {
     createdIds.emprestimo1 = r.body?.id ?? null;
   }
@@ -502,17 +590,24 @@ await test("RF05 — Exemplar do Livro 1 mudou para status ALUGADO", async () =>
 });
 
 await test("POST /api/emprestimos — livro sem exemplar disponível retorna 400 ou 409", async () => {
-  if (!createdIds.cliente2 || !createdIds.livro1) return { passed: false, detail: "Dependências indisponíveis" };
-  const r = await req("POST", "/api/emprestimos", {
-    usuarioId: createdIds.cliente2,
-    livroId: createdIds.livro1,
-    tipoRetirada: "ENVIO_DOMICILIO",
-  });
+  if (!createdIds.cliente2 || !createdIds.livro1 || !tokens.cliente2) {
+    return { passed: false, detail: "Dependências indisponíveis" };
+  }
+  const r = await req(
+    "POST",
+    "/api/emprestimos",
+    {
+      usuarioId: createdIds.cliente2,
+      livroId: createdIds.livro1,
+      tipoRetirada: "ENVIO_DOMICILIO",
+    },
+    tokenHeader(tokens.cliente2)
+  );
   return expectAny(r, [400, 409]);
 });
 
-await test("POST /api/emprestimos — retirada PRESENCIAL registrada por OPERADOR no Livro 2 (201/200)", async () => {
-  if (!createdIds.cliente1 || !createdIds.livro2 || !createdIds.operador) {
+await test("POST /api/emprestimos (OPERADOR + X-Token) — retirada PRESENCIAL no Livro 2 (201/200)", async () => {
+  if (!createdIds.cliente1 || !createdIds.livro2 || !tokens.operador) {
     return { passed: false, detail: "Dependências indisponíveis" };
   }
   const r = await req(
@@ -523,7 +618,7 @@ await test("POST /api/emprestimos — retirada PRESENCIAL registrada por OPERADO
       livroId: createdIds.livro2,
       tipoRetirada: "PRESENCIAL",
     },
-    authHeader(createdIds.operador)
+    tokenHeader(tokens.operador)
   );
   if (r.status === 200 || r.status === 201) {
     createdIds.emprestimo2 = r.body?.id ?? null;
@@ -539,9 +634,14 @@ await test("POST /api/emprestimos — retirada PRESENCIAL registrada por OPERADO
 // ── RF08 & RF09: RESERVAS E RENOVAÇÃO ─────────────────────────────────────────
 group("RF08 & RF09 — Sistema de Reservas e Renovação");
 
-await test("RF09 — PATCH /api/emprestimos/:id/renovar renova prazo sem reservas pendentes (200)", async () => {
-  if (!createdIds.emprestimo1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("PATCH", `/api/emprestimos/${createdIds.emprestimo1}/renovar`);
+await test("RF09 — PATCH /api/emprestimos/:id/renovar (X-Token) renova prazo sem reservas (200)", async () => {
+  if (!createdIds.emprestimo1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req(
+    "PATCH",
+    `/api/emprestimos/${createdIds.emprestimo1}/renovar`,
+    null,
+    tokenHeader(tokens.cliente1)
+  );
   const ok = r.status === 200 && (r.body?.quantidadeRenovacoes ?? 0) >= 1;
   return {
     passed: ok,
@@ -552,12 +652,19 @@ await test("RF09 — PATCH /api/emprestimos/:id/renovar renova prazo sem reserva
   };
 });
 
-await test("RF08 — POST /api/reservas coloca CLIENTE 2 na fila do Livro 1 (201/200)", async () => {
-  if (!createdIds.cliente2 || !createdIds.livro1) return { passed: false, detail: "Dependências indisponíveis" };
-  const r = await req("POST", "/api/reservas", {
-    usuarioId: createdIds.cliente2,
-    livroId: createdIds.livro1,
-  });
+await test("RF08 — POST /api/reservas (CLIENTE 2 + X-Token) entra na fila do Livro 1 (201/200)", async () => {
+  if (!createdIds.cliente2 || !createdIds.livro1 || !tokens.cliente2) {
+    return { passed: false, detail: "Dependências indisponíveis" };
+  }
+  const r = await req(
+    "POST",
+    "/api/reservas",
+    {
+      usuarioId: createdIds.cliente2,
+      livroId: createdIds.livro1,
+    },
+    tokenHeader(tokens.cliente2)
+  );
   if (r.status === 200 || r.status === 201) {
     createdIds.reserva1 = r.body?.id ?? null;
   }
@@ -569,9 +676,9 @@ await test("RF08 — POST /api/reservas coloca CLIENTE 2 na fila do Livro 1 (201
   };
 });
 
-await test("RF08 — GET /api/reservas/livro/:id lista fila de espera do Livro 1 (200)", async () => {
-  if (!createdIds.livro1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("GET", `/api/reservas/livro/${createdIds.livro1}`);
+await test("RF08 — GET /api/reservas/livro/:id (X-Token) lista fila de espera do Livro 1 (200)", async () => {
+  if (!createdIds.livro1 || !tokens.cliente2) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req("GET", `/api/reservas/livro/${createdIds.livro1}`, null, tokenHeader(tokens.cliente2));
   const ok = r.status === 200 && Array.isArray(r.body) && r.body.length > 0;
   return {
     passed: ok,
@@ -581,21 +688,37 @@ await test("RF08 — GET /api/reservas/livro/:id lista fila de espera do Livro 1
 });
 
 await test("RF09 — PATCH /api/emprestimos/:id/renovar BLOQUEIA renovação pois há reserva pendente (400/409)", async () => {
-  if (!createdIds.emprestimo1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("PATCH", `/api/emprestimos/${createdIds.emprestimo1}/renovar`);
+  if (!createdIds.emprestimo1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req(
+    "PATCH",
+    `/api/emprestimos/${createdIds.emprestimo1}/renovar`,
+    null,
+    tokenHeader(tokens.cliente1)
+  );
   return expectAny(r, [400, 409]);
 });
 
 // ── RF10 & RF11: DEVOLUÇÃO, FILA AUTOMÁTICA E MULTA ───────────────────────────
 group("RF10 & RF11 — Registro de Devolução, Fila Automática e Multa");
 
-await test("RF10 — PATCH /api/emprestimos/:id/devolver devolve Livro 1 (com fila) (200)", async () => {
-  if (!createdIds.emprestimo1 || !createdIds.operador) return { passed: false, detail: "Dependências indisponíveis" };
+await test("RF03 — CLIENTE tentando registrar devolução retorna 403", async () => {
+  if (!createdIds.emprestimo1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
   const r = await req(
     "PATCH",
     `/api/emprestimos/${createdIds.emprestimo1}/devolver`,
     null,
-    authHeader(createdIds.operador)
+    tokenHeader(tokens.cliente1)
+  );
+  return expect(r, 403);
+});
+
+await test("RF10 — PATCH /api/emprestimos/:id/devolver (OPERADOR + X-Token) devolve Livro 1 (200)", async () => {
+  if (!createdIds.emprestimo1 || !tokens.operador) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req(
+    "PATCH",
+    `/api/emprestimos/${createdIds.emprestimo1}/devolver`,
+    null,
+    tokenHeader(tokens.operador)
   );
   const ok = r.status === 200 && r.body?.status === "DEVOLVIDO";
   return {
@@ -607,7 +730,7 @@ await test("RF10 — PATCH /api/emprestimos/:id/devolver devolve Livro 1 (com fi
   };
 });
 
-await test("RF10 — Exemplar do Livro 1 foi automaticamente marcado como RESERVADO para o próximo da fila", async () => {
+await test("RF10 — Exemplar do Livro 1 foi automaticamente marcado como RESERVADO", async () => {
   if (!createdIds.livro1) return { passed: false, detail: "ID indisponível" };
   const r = await req("GET", `/api/livros/${createdIds.livro1}/exemplares`);
   const reservado = Array.isArray(r.body) && r.body.some((e) => e.status === "RESERVADO");
@@ -619,8 +742,8 @@ await test("RF10 — Exemplar do Livro 1 foi automaticamente marcado como RESERV
 });
 
 await test("RF10 — Reserva do CLIENTE 2 avançou para status DISPONIVEL", async () => {
-  if (!createdIds.cliente2) return { passed: false, detail: "ID indisponível" };
-  const r = await req("GET", `/api/reservas/usuario/${createdIds.cliente2}`);
+  if (!createdIds.cliente2 || !tokens.cliente2) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req("GET", `/api/reservas/usuario/${createdIds.cliente2}`, null, tokenHeader(tokens.cliente2));
   const disp = Array.isArray(r.body) && r.body.some((res) => res.status === "DISPONIVEL");
   return {
     passed: r.status === 200 && disp,
@@ -629,13 +752,13 @@ await test("RF10 — Reserva do CLIENTE 2 avançou para status DISPONIVEL", asyn
   };
 });
 
-await test("RF10 — PATCH /api/emprestimos/:id/devolver devolve Livro 2 (sem fila) e libera exemplar (200)", async () => {
-  if (!createdIds.emprestimo2 || !createdIds.operador) return { passed: false, detail: "Dependências indisponíveis" };
+await test("RF10 — PATCH /api/emprestimos/:id/devolver (OPERADOR) devolve Livro 2 e libera exemplar (200)", async () => {
+  if (!createdIds.emprestimo2 || !tokens.operador) return { passed: false, detail: "Dependências indisponíveis" };
   const r = await req(
     "PATCH",
     `/api/emprestimos/${createdIds.emprestimo2}/devolver`,
     null,
-    authHeader(createdIds.operador)
+    tokenHeader(tokens.operador)
   );
   if (r.status !== 200) return expect(r, 200);
   const rEx = await req("GET", `/api/livros/${createdIds.livro2}/exemplares`);
@@ -648,12 +771,12 @@ await test("RF10 — PATCH /api/emprestimos/:id/devolver devolve Livro 2 (sem fi
 });
 
 await test("RF10 — Devolver empréstimo já devolvido retorna 400 ou 409", async () => {
-  if (!createdIds.emprestimo1 || !createdIds.operador) return { passed: false, detail: "Dependências indisponíveis" };
+  if (!createdIds.emprestimo1 || !tokens.operador) return { passed: false, detail: "Dependências indisponíveis" };
   const r = await req(
     "PATCH",
     `/api/emprestimos/${createdIds.emprestimo1}/devolver`,
     null,
-    authHeader(createdIds.operador)
+    tokenHeader(tokens.operador)
   );
   return expectAny(r, [400, 409]);
 });
@@ -661,9 +784,9 @@ await test("RF10 — Devolver empréstimo já devolvido retorna 400 ou 409", asy
 // ── RF12: NOTIFICAÇÕES AUTOMÁTICAS ────────────────────────────────────────────
 group("RF12 — Notificações Automáticas");
 
-await test("GET /api/notificacoes/usuario/:cliente1 contém confirmação de locação (200)", async () => {
-  if (!createdIds.cliente1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("GET", `/api/notificacoes/usuario/${createdIds.cliente1}`);
+await test("GET /api/notificacoes/usuario/:cliente1 (X-Token) contém confirmação de locação (200)", async () => {
+  if (!createdIds.cliente1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req("GET", `/api/notificacoes/usuario/${createdIds.cliente1}`, null, tokenHeader(tokens.cliente1));
   const found = Array.isArray(r.body) && r.body.some((n) => n.tipo === "CONFIRMACAO_LOCACAO");
   if (found) createdIds.notificacao1 = r.body[0].id;
   return {
@@ -673,9 +796,9 @@ await test("GET /api/notificacoes/usuario/:cliente1 contém confirmação de loc
   };
 });
 
-await test("GET /api/notificacoes/usuario/:cliente2 contém alerta de reserva disponível (200)", async () => {
-  if (!createdIds.cliente2) return { passed: false, detail: "ID indisponível" };
-  const r = await req("GET", `/api/notificacoes/usuario/${createdIds.cliente2}`);
+await test("GET /api/notificacoes/usuario/:cliente2 (X-Token) contém alerta de reserva disponível (200)", async () => {
+  if (!createdIds.cliente2 || !tokens.cliente2) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req("GET", `/api/notificacoes/usuario/${createdIds.cliente2}`, null, tokenHeader(tokens.cliente2));
   const found = Array.isArray(r.body) && r.body.some((n) => n.tipo === "RESERVA_DISPONIVEL");
   return {
     passed: r.status === 200 && found,
@@ -684,9 +807,14 @@ await test("GET /api/notificacoes/usuario/:cliente2 contém alerta de reserva di
   };
 });
 
-await test("PATCH /api/notificacoes/:id/lida marca notificação como lida (200)", async () => {
-  if (!createdIds.notificacao1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("PATCH", `/api/notificacoes/${createdIds.notificacao1}/lida`);
+await test("PATCH /api/notificacoes/:id/lida (X-Token) marca notificação como lida (200)", async () => {
+  if (!createdIds.notificacao1 || !tokens.cliente1) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req(
+    "PATCH",
+    `/api/notificacoes/${createdIds.notificacao1}/lida`,
+    null,
+    tokenHeader(tokens.cliente1)
+  );
   const ok = r.status === 200 && r.body?.lida === true;
   return {
     passed: ok,
@@ -698,9 +826,9 @@ await test("PATCH /api/notificacoes/:id/lida marca notificação como lida (200)
 // ── RF13: RELATÓRIOS GERENCIAIS ───────────────────────────────────────────────
 group("RF13 — Relatórios Gerenciais");
 
-await test("GET /api/relatorios/mais-alugados (ADMIN) retorna ranking (200)", async () => {
-  if (!createdIds.admin) return { passed: false, detail: "ID de admin indisponível" };
-  const r = await req("GET", "/api/relatorios/mais-alugados", null, authHeader(createdIds.admin));
+await test("GET /api/relatorios/mais-alugados (ADMIN + X-Token) retorna ranking (200)", async () => {
+  if (!tokens.admin) return { passed: false, detail: "Token de admin indisponível" };
+  const r = await req("GET", "/api/relatorios/mais-alugados", null, tokenHeader(tokens.admin));
   const ok = r.status === 200 && Array.isArray(r.body) && r.body.length > 0;
   return {
     passed: ok,
@@ -709,9 +837,9 @@ await test("GET /api/relatorios/mais-alugados (ADMIN) retorna ranking (200)", as
   };
 });
 
-await test("GET /api/relatorios/usuarios-ativos (ADMIN) retorna usuários ativos (200)", async () => {
-  if (!createdIds.admin) return { passed: false, detail: "ID de admin indisponível" };
-  const r = await req("GET", "/api/relatorios/usuarios-ativos", null, authHeader(createdIds.admin));
+await test("GET /api/relatorios/usuarios-ativos (ADMIN + X-Token) retorna usuários ativos (200)", async () => {
+  if (!tokens.admin) return { passed: false, detail: "Token de admin indisponível" };
+  const r = await req("GET", "/api/relatorios/usuarios-ativos", null, tokenHeader(tokens.admin));
   const ok = r.status === 200 && Array.isArray(r.body) && r.body.length > 0;
   return {
     passed: ok,
@@ -720,20 +848,20 @@ await test("GET /api/relatorios/usuarios-ativos (ADMIN) retorna usuários ativos
   };
 });
 
-await test("GET /api/relatorios/inadimplentes (ADMIN) retorna lista (200)", async () => {
-  if (!createdIds.admin) return { passed: false, detail: "ID de admin indisponível" };
-  const r = await req("GET", "/api/relatorios/inadimplentes", null, authHeader(createdIds.admin));
+await test("GET /api/relatorios/inadimplentes (ADMIN + X-Token) retorna lista (200)", async () => {
+  if (!tokens.admin) return { passed: false, detail: "Token de admin indisponível" };
+  const r = await req("GET", "/api/relatorios/inadimplentes", null, tokenHeader(tokens.admin));
   return expect(r, 200);
 });
 
-await test("GET /api/relatorios/movimentacao (ADMIN) retorna movimentação do período (200)", async () => {
-  if (!createdIds.admin) return { passed: false, detail: "ID de admin indisponível" };
-  const hoje = new Date().toISOString().split("T")[0];
+await test("GET /api/relatorios/movimentacao (ADMIN + X-Token) retorna movimentação do período (200)", async () => {
+  if (!tokens.admin) return { passed: false, detail: "Token de admin indisponível" };
+  const hoje = new Date().toLocaleDateString("en-CA");
   const r = await req(
     "GET",
     `/api/relatorios/movimentacao?inicio=${hoje}&fim=${hoje}`,
     null,
-    authHeader(createdIds.admin)
+    tokenHeader(tokens.admin)
   );
   const ok = r.status === 200 && Array.isArray(r.body) && r.body.length > 0;
   return {
@@ -743,10 +871,25 @@ await test("GET /api/relatorios/movimentacao (ADMIN) retorna movimentação do p
   };
 });
 
-await test("RF03 — CLIENTE tentando acessar relatório gerencial retorna 403", async () => {
-  if (!createdIds.cliente1) return { passed: false, detail: "ID indisponível" };
-  const r = await req("GET", "/api/relatorios/mais-alugados", null, authHeader(createdIds.cliente1));
+await test("RF03 — CLIENTE com token válido tentando acessar relatório retorna 403", async () => {
+  if (!tokens.cliente1) return { passed: false, detail: "Token de cliente1 indisponível" };
+  const r = await req("GET", "/api/relatorios/mais-alugados", null, tokenHeader(tokens.cliente1));
   return expect(r, 403);
+});
+
+// ── LOGOUT E INVALIDAÇÃO DE SESSÃO ────────────────────────────────────────────
+group("Logout e Invalidação do Token");
+
+await test("POST /api/auth/logout invalida o token do CLIENTE 2 (200)", async () => {
+  if (!tokens.cliente2) return { passed: false, detail: "Token de cliente2 indisponível" };
+  const r = await req("POST", "/api/auth/logout", null, tokenHeader(tokens.cliente2));
+  return expect(r, 200);
+});
+
+await test("GET /api/usuarios/:cliente2 com token revogado retorna 401", async () => {
+  if (!createdIds.cliente2 || !tokens.cliente2) return { passed: false, detail: "Dependências indisponíveis" };
+  const r = await req("GET", `/api/usuarios/${createdIds.cliente2}`, null, tokenHeader(tokens.cliente2));
+  return expect(r, 401);
 });
 
 // ─── RELATÓRIO FINAL (terminal) ───────────────────────────────────────────────
